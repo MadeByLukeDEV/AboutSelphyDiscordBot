@@ -57,9 +57,30 @@ export function passesFilter(title: string, include: readonly string[], exclude:
 }
 
 /** The embed variant of an announcement: the title links to the item, the source and the time sit on it. Escaped, nothing pings. */
-export function feedEmbedData(feedName: string, item: { title: string; link: string; publishedAt: Date | null }): { title: string; url: string | undefined; footer: string; at: Date | null } {
+export function feedEmbedData(
+  feedName: string,
+  item: { title: string; link: string; publishedAt: Date | null; image?: string },
+): { title: string; url: string | undefined; footer: string; at: Date | null; image: string | undefined; button: { label: string; url: string } | undefined } {
   const link = safeLink(item.link);
-  return { title: truncate(escapeText(item.title), 256) || "New item", url: link === "" ? undefined : link, footer: truncate(escapeText(feedName), 60), at: item.publishedAt };
+  return {
+    title: truncate(escapeText(item.title), 256) || "New item",
+    url: link === "" ? undefined : link,
+    footer: truncate(escapeText(feedName), 60),
+    at: item.publishedAt,
+    image: item.image,
+    button: link === "" ? undefined : { label: buttonLabel(link), url: link },
+  };
+}
+
+const VIDEO_HOSTS = /(^|\.)(tiktok\.com|youtube\.com|youtu\.be|twitch\.tv|instagram\.com|vimeo\.com|kick\.com)$/i;
+
+/** "Watch" for a video site, "Open" for anything else (an article, a shop page). */
+export function buttonLabel(link: string): string {
+  try {
+    return VIDEO_HOSTS.test(new URL(link).hostname) ? "Watch" : "Open";
+  } catch {
+    return "Open";
+  }
 }
 
 /** One message for several new items: a heading and a bullet per item (escaped title, link only if http(s)); cut to Discord's limit. */

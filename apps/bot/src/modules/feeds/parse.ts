@@ -4,7 +4,7 @@ import { XMLParser } from "fast-xml-parser";
 // treated as untrusted text: sizes are capped, odd shapes are skipped, and nothing is ever executed.
 // The XML parser doesn't fetch external entities or resolve DTDs.
 
-export type FeedItemData = { guid: string; title: string; link: string; publishedAt: Date | null; /** Plain text of the item's description or content (tags removed, cut), used only by the keyword filters. */ description?: string };
+export type FeedItemData = { guid: string; title: string; link: string; publishedAt: Date | null; /** Plain text of the item's description or content (tags removed, cut), used only by the keyword filters. */ description?: string; /** A picture for the item (https only), from the feed's media tags or the first image/video poster in its description. */ image?: string };
 
 const MAX_ITEMS = 50;
 const cut = (value: string, max: number) => value.slice(0, max);
@@ -46,6 +46,42 @@ function atomLink(node: unknown): string {
   return "";
 }
 
+/** An https picture address without spaces, quotes or angle brackets, with HTML's &amp; undone; anything else is dropped. */
+function safeImage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const url = value.trim().replace(/&amp;/g, "&");
+  return url.length <= 1000 && /^https:\/\/[^\s"'<>]+$/.test(url) ? url : undefined;
+}
+
+/** The item's picture: media:thumbnail, media:content (images), an image enclosure, itunes:image, then the first <img src> or <video poster> in the HTML. */
+function imageOf(raw: Record<string, unknown>, html: string): string | undefined {
+  const attr = (node: unknown, name: string) => (node && typeof node === "object" ? (node as Record<string, unknown>)[`@_${name}`] : undefined);
+  for (const node of arrayOf(raw["media:thumbnail"] as unknown)) {
+    const url = safeImage(attr(node, "url"));
+    if (url) return url;
+  }
+  for (const node of arrayOf(raw["media:content"] as unknown)) {
+    const medium = text(attr(node, "medium"));
+    const type = text(attr(node, "type"));
+    if (medium === "image" || type.startsWith("image/")) {
+      const url = safeImage(attr(node, "url"));
+      if (url) return url;
+    }
+    const nested = safeImage(attr((node as Record<string, unknown> | undefined)?.["media:thumbnail"], "url"));
+    if (nested) return nested;
+  }
+  for (const node of arrayOf(raw["enclosure"] as unknown)) {
+    if (text(attr(node, "type")).startsWith("image/")) {
+      const url = safeImage(attr(node, "url"));
+      if (url) return url;
+    }
+  }
+  const itunes = safeImage(attr(raw["itunes:image"], "href"));
+  if (itunes) return itunes;
+  const fromHtml = /<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']|<video\b[^>]*?\sposter\s*=\s*["']([^"']+)["']/i.exec(html.slice(0, 20_000));
+  return fromHtml ? safeImage(fromHtml[1] ?? fromHtml[2]) : undefined;
+}
+
 /** Description text without markup, cut: it is only ever compared, never shown. */
 function plain(value: string): string {
   return cut(value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(), 2000);
@@ -69,14 +105,16 @@ export function parseFeed(xml: string): FeedItemData[] {
       const link = text(raw["link"]);
       const title = text(raw["title"]);
       const guid = text(raw["guid"]) || link || title;
-      if (guid) out.push({ guid: cut(guid, 300), title: cut(title, 300), link: cut(link, 500), publishedAt: date(text(raw["pubDate"]) || text(raw["dc:date"])), description: plain(text(raw["description"]) || text(raw["content:encoded"])) });
+      const html = text(raw["description"]) || text(raw["content:encoded"]);
+      if (guid) out.push({ guid: cut(guid, 300), title: cut(title, 300), link: cut(link, 500), publishedAt: date(text(raw["pubDate"]) || text(raw["dc:date"])), description: plain(html), image: imageOf(raw, html) });
     }
   } else if (atom) {
     for (const raw of arrayOf(atom.entry as Record<string, unknown> | Record<string, unknown>[])) {
       const link = atomLink(raw["link"]);
       const title = text(raw["title"]);
       const guid = text(raw["id"]) || link || title;
-      if (guid) out.push({ guid: cut(guid, 300), title: cut(title, 300), link: cut(link, 500), publishedAt: date(text(raw["published"]) || text(raw["updated"])), description: plain(text(raw["summary"]) || text(raw["content"])) });
+      const html = text(raw["summary"]) || text(raw["content"]);
+      if (guid) out.push({ guid: cut(guid, 300), title: cut(title, 300), link: cut(link, 500), publishedAt: date(text(raw["published"]) || text(raw["updated"])), description: plain(html), image: imageOf(raw, html) });
     }
   } else {
     throw new Error("not a feed");

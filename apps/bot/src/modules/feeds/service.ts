@@ -1,4 +1,4 @@
-import { EmbedBuilder, Events, type Client, type Guild } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Events, type Client, type Guild } from "discord.js";
 import type { FeedSource } from "@aboutselphy/db";
 import type { FeedCheckResponse } from "@aboutselphy/shared";
 import { decryptToken } from "@aboutselphy/shared/token-cipher";
@@ -93,17 +93,23 @@ export function checkFeed(guild: Guild, feed: FeedSource): Promise<FeedCheckResp
           return await done("channel", announced);
         }
         const ping = feed.pingRoleId ? `<@&${feed.pingRoleId}> ` : "";
+        // Box mode: the item's picture big under the title and a link button ("Watch" for video sites). Discord draws link
+        // buttons grey, whatever the style; only the box's side bar has a colour.
+        const boxed = feed.useEmbed ? feedEmbedData(feed.name, item) : null;
         const embed = (() => {
-          if (!feed.useEmbed) return null;
-          const d = feedEmbedData(feed.name, item);
-          const e = new EmbedBuilder().setColor(0x00ffa8).setTitle(d.title).setFooter({ text: d.footer });
-          if (d.url) e.setURL(d.url);
-          if (d.at) e.setTimestamp(d.at);
+          if (!boxed) return null;
+          const e = new EmbedBuilder().setColor(0x00ffa8).setTitle(boxed.title).setFooter({ text: boxed.footer });
+          if (boxed.url) e.setURL(boxed.url);
+          if (boxed.at) e.setTimestamp(boxed.at);
+          if (boxed.image) e.setImage(boxed.image);
           return e;
         })();
+        const components = boxed?.button
+          ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(boxed.button.label).setEmoji("▶").setURL(boxed.button.url))]
+          : [];
         const content = embed ? ping.trim() : `${ping}${renderFeedMessage(feed.messageTemplate, { name: feed.name, title: item.title, link: item.link })}`;
         await channel
-          .send({ content, ...(embed ? { embeds: [embed] } : {}), allowedMentions: { parse: [], roles: feed.pingRoleId ? [feed.pingRoleId] : [] } })
+          .send({ content, ...(embed ? { embeds: [embed], components } : {}), allowedMentions: { parse: [], roles: feed.pingRoleId ? [feed.pingRoleId] : [] } })
           .then(() => {
             announced++;
             log.info({ feed: feed.id, guid: item.guid }, "feeds: announced");

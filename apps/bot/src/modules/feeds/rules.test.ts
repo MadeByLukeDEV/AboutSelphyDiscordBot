@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { feedInput, isFeedUrlSyntax } from "@aboutselphy/shared/feeds";
 import { parseFeed, type FeedItemData } from "./parse";
-import { feedEmbedData, passesFilter, renderDigest, isDue, MAX_POSTS_PER_CHECK, renderFeedMessage, safeLink, selectNew } from "./rules";
+import { buttonLabel, feedEmbedData, passesFilter, renderDigest, isDue, MAX_POSTS_PER_CHECK, renderFeedMessage, safeLink, selectNew } from "./rules";
 
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>
 <item><title>Second video</title><link>https://example.com/v/2</link><guid isPermaLink="false">id-2</guid><pubDate>Mon, 05 Oct 2026 12:00:00 GMT</pubDate></item>
@@ -159,5 +159,31 @@ describe("digest message", () => {
     const text = renderDigest("Big", items, "");
     expect(text.length).toBeLessThan(2000);
     expect(text).toMatch(/… and \d+ more$/);
+  });
+});
+
+describe("pictures and the watch button", () => {
+  const rss = (item: string) => `<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>t</title><item><title>Clip</title><link>https://www.tiktok.com/@aboutselphy/video/1</link><guid>1</guid>${item}</item></channel></rss>`;
+  it("takes the poster or first image from the description (RSSHub's TikTok route)", () => {
+    const html = '&lt;video controls poster="https://p16-sign.tiktokcdn.com/obj/a.jpeg?x=1&amp;y=2"&gt;&lt;/video&gt;';
+    expect(parseFeed(rss(`<description>${html}</description>`))[0]!.image).toBe("https://p16-sign.tiktokcdn.com/obj/a.jpeg?x=1&y=2");
+    expect(parseFeed(rss('<description><![CDATA[<p>hi</p><img src="https://cdn.example/b.png">]]></description>'))[0]!.image).toBe("https://cdn.example/b.png");
+  });
+  it("prefers the media tags and the image enclosure", () => {
+    expect(parseFeed(rss('<media:thumbnail url="https://cdn.example/t.jpg"/>'))[0]!.image).toBe("https://cdn.example/t.jpg");
+    expect(parseFeed(rss('<enclosure url="https://cdn.example/e.jpg" type="image/jpeg" length="1"/>'))[0]!.image).toBe("https://cdn.example/e.jpg");
+    expect(parseFeed(rss('<enclosure url="https://cdn.example/a.mp3" type="audio/mpeg" length="1"/>'))[0]!.image).toBeUndefined();
+  });
+  it("never takes a non-https or broken picture address", () => {
+    expect(parseFeed(rss('<description><![CDATA[<img src="http://cdn.example/x.png">]]></description>'))[0]!.image).toBeUndefined();
+    expect(parseFeed(rss('<description><![CDATA[<img src="javascript:alert(1)">]]></description>'))[0]!.image).toBeUndefined();
+    expect(parseFeed(rss("<title>x</title>"))[0]!.image).toBeUndefined();
+  });
+  it("labels the button Watch for video sites and Open otherwise, and needs a real link", () => {
+    expect(buttonLabel("https://www.tiktok.com/@a/video/1")).toBe("Watch");
+    expect(buttonLabel("https://youtu.be/abc")).toBe("Watch");
+    expect(buttonLabel("https://news.example/article")).toBe("Open");
+    expect(feedEmbedData("S", { title: "T", link: "https://www.tiktok.com/@a/video/1", publishedAt: null, image: "https://cdn.example/t.jpg" })).toMatchObject({ image: "https://cdn.example/t.jpg", button: { label: "Watch", url: "https://www.tiktok.com/@a/video/1" } });
+    expect(feedEmbedData("S", { title: "T", link: "javascript:alert(1)", publishedAt: null }).button).toBeUndefined();
   });
 });
